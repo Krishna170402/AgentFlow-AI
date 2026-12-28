@@ -1,0 +1,4 @@
+AgentFlow AI uses LangGraph for stateful workflows.
+SQLite checkpointer stores per-thread history in checkpoints.sqlite.
+Long-term user facts are stored in long_term_memory.json.
+Context trimming keeps recent messages within num_ctx 2048.

@@ -1,0 +1,3 @@
+January Sales: 1000
+February Sales: 2000
+March Sales: 3000
