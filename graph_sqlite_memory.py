@@ -21,7 +21,8 @@ MAX_STEPS = 3
 
 BASE_SYSTEM_PROMPT = """You are AgentFlow-AI, a helpful local assistant.
 Use search_docs for questions about saved notes, documents, PDFs, models, embeddings, architecture, or summaries.
-Answer strictly using the returned tool results. If a fact is not explicitly present in the tool results, say you could not find it in the indexed documents. Never invent model names, facts, or raw tool JSON like {"name": "read_file", ...}.
+For simple arithmetic or general chat that does not ask about indexed documents, answer directly without calling search_docs.
+Answer strictly using the returned tool results for document questions. If a fact is not explicitly present in the tool results, say you could not find it in the indexed documents. Never invent model names, facts, or raw tool JSON like {"name": "read_file", ...}.
 """
 
 DOC_KEYWORDS = (
@@ -41,6 +42,8 @@ DOC_KEYWORDS = (
     "architecture",
     "summarize",
     "summary",
+    "graph_planner",
+    "graph_reflection",
 )
 
 SOURCE_ALIASES = {
@@ -185,6 +188,11 @@ def normalize_message(msg) -> dict:
     tool_calls = getattr(msg, "tool_calls", None)
     if tool_calls:
         out["tool_calls"] = normalize_tool_calls(tool_calls)
+
+    name = getattr(msg, "name", None)
+    if name:
+        out["name"] = name
+
     tool_call_id = getattr(msg, "tool_call_id", None)
     if tool_call_id:
         out["tool_call_id"] = tool_call_id
@@ -230,7 +238,15 @@ def to_ollama_messages(messages: list[dict]) -> list[dict]:
     return converted
 
 
+def is_pure_arithmetic(question: str) -> bool:
+    q = (question or "").strip().lower()
+    q = re.sub(r"^(what is|calculate|compute)\s+", "", q).rstrip("?. ")
+    return bool(re.fullmatch(r"[0-9\s+\-*/().]+", q))
+
+
 def get_available_tools(question: str) -> list[dict]:
+    if is_pure_arithmetic(question):
+        return []
     q = (question or "").lower()
     if any(k in q for k in DOC_KEYWORDS):
         return [SEARCH_DOCS_SCHEMA]
@@ -324,6 +340,8 @@ def tool_node(state: AgentState) -> dict:
                     query = str(args.get("query", state.get("question", "")))
                     n_results = args.get("n_results", 4)
                     source = args.get("source") or detect_source_filter(state.get("question", ""))
+                    if source and not (DOCS_DIR / Path(source).name).is_file():
+                        source = None
                     result = func(query=query, n_results=n_results, source=source)
                 else:
                     result = str(func(**args))
