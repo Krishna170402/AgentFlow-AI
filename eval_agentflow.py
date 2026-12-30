@@ -44,6 +44,23 @@ def verify_inline_citations(
     return True, matched
 
 
+def debug_citation_mismatch(
+    check_name: str,
+    answer: str,
+    tool_output: str,
+    expected_source: str | None = None,
+) -> None:
+    ans_cites = extract_citations(answer)
+    tool_cites = extract_citations(tool_output)
+    missing_from_tool = [c for c in ans_cites if c not in set(tool_cites)]
+
+    print(f"  [DEBUG:{check_name}] expected_source={expected_source}")
+    print(f"  [DEBUG:{check_name}] tool_citations={tool_cites}")
+    print(f"  [DEBUG:{check_name}] answer_citations={ans_cites}")
+    if missing_from_tool:
+        print(f"  [DEBUG:{check_name}] ungrounded_in_tool={missing_from_tool}")
+
+
 def run_case(app, question: str, thread_id: str) -> tuple[str, list[dict]]:
     config = {"configurable": {"thread_id": thread_id}}
     state_input = {
@@ -89,6 +106,10 @@ def main() -> None:
             cite1_ok, cites1 = verify_inline_citations(
                 ans1, out1, expected_source="architecture.md"
             )
+            if not cite1_ok:
+                debug_citation_mismatch(
+                    "Grounded RAG", ans1, out1, expected_source="architecture.md"
+                )
             ok1 = tool1 and ("nomic-embed-text" in ans1.lower()) and cite1_ok
             results.append(ok1)
             print_result(
@@ -108,6 +129,13 @@ def main() -> None:
                 expected_source="Agentic AI Learning-384-488.pdf",
             )
             has_page_cite = any(" p." in c for c in cites2)
+            if not (cite2_ok and has_page_cite):
+                debug_citation_mismatch(
+                    "PDF Page Citation",
+                    ans2,
+                    out2,
+                    expected_source="Agentic AI Learning-384-488.pdf",
+                )
             ok2 = (
                 tool2
                 and cite2_ok
