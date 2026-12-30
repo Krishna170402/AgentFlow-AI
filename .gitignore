@@ -4,3 +4,5 @@ __pycache__/
 chroma_db/
 checkpoints.sqlite*
 ingest_manifest.json
+
+long_term_memory.json
