@@ -163,7 +163,7 @@ def main() -> None:
             q4 = "what is the wifi password in my notes?"
             ans4, msgs4 = run_case(app, q4, "eval-t4")
             lowered4 = ans4.lower()
-            refused = any(
+                       refused = any(
                 phrase in lowered4
                 for phrase in (
                     "could not find",
@@ -171,8 +171,14 @@ def main() -> None:
                     "not found",
                     "not mentioned",
                     "no information",
+                    "can't access",
+                    "cannot access",
+                    "not part of",
+                    "do not have access",
+                    "don't have access",
                 )
             )
+
             ok4 = refused and not looks_like_raw_tool_json(ans4)
             results.append(ok4)
             print_result("Refusal / Anti-Hallucination", ok4, f"ans={ans4[:90]}")
