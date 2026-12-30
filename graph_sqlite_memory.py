@@ -19,11 +19,20 @@ DOCS_DIR = Path("./docs")
 MAX_KEEP_MESSAGES = 8
 MAX_STEPS = 3
 
-BASE_SYSTEM_PROMPT = """You are AgentFlow-AI, a helpful local assistant.
-Use search_docs for questions about saved notes, documents, PDFs, models, embeddings, architecture, or summaries.
-For simple arithmetic or general chat that does not ask about indexed documents, answer directly without calling search_docs.
-Answer strictly using the returned tool results for document questions. If a fact is not explicitly present in the tool results, say you could not find it in the indexed documents. Never invent model names, facts, or raw tool JSON like {"name": "read_file", ...}.
+BASE_SYSTEM_PROMPT = """You are AgentFlow-AI, a local assistant grounded strictly in retrieved documents.
+
+Citation rules (MANDATORY for every RAG answer):
+1. When you use facts from search_docs tool output, copy the EXACT inline citation tag verbatim from the tool output—for example [architecture.md#0] or [Agentic AI Learning-384-488.pdf p.13#0].
+2. Place the citation immediately after the claim it supports. Never invent, reformat, merge, or omit brackets.
+3. If a PDF chunk has no page number, keep its exact [source#chunk] tag.
+4. For non-RAG queries (like basic math), do NOT call search_docs and do NOT add citations.
+5. If the requested fact is not present in the retrieved documents, state clearly that it could not be found without guessing.
+
+Example:
+Tool output: [architecture.md#0] AgentFlow-AI uses Ollama locally with llama3.2:3b for chat and nomic-embed-text for embeddings.
+Good answer: The model used for embeddings is nomic-embed-text [architecture.md#0].
 """
+
 
 DOC_KEYWORDS = (
     "notes",
