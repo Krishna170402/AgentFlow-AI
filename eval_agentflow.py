@@ -1,5 +1,6 @@
 import gc
 import json
+import re
 import sqlite3
 import tempfile
 from pathlib import Path
@@ -11,6 +12,36 @@ from graph_sqlite_memory import (
     looks_like_raw_tool_json,
     normalize_message,
 )
+
+CITATION_RE = re.compile(
+    r"\[(?P<source>[^\]#\n]+?)(?:\s+p\.(?P<page>[^\]#\n]+?))?#(?P<chunk>\d+)\]"
+)
+
+
+def extract_citations(text: str) -> list[str]:
+    return [match.group(0) for match in CITATION_RE.finditer(text or "")]
+
+
+def verify_inline_citations(
+    answer: str,
+    tool_output: str,
+    expected_source: str | None = None,
+) -> tuple[bool, list[str]]:
+    answer_citations = extract_citations(answer)
+    if not answer_citations:
+        return False, []
+
+    tool_citations = set(extract_citations(tool_output))
+    matched = [c for c in answer_citations if c in tool_citations]
+    if not matched:
+        return False, answer_citations
+
+    if expected_source:
+        target = expected_source.lower()
+        if not any(target in c.lower() for c in matched):
+            return False, matched
+
+    return True, matched
 
 
 def run_case(app, question: str, thread_id: str) -> tuple[str, list[dict]]:
@@ -25,13 +56,6 @@ def run_case(app, question: str, thread_id: str) -> tuple[str, list[dict]]:
     answer = (result.get("answer") or "").strip()
     messages = [normalize_message(m) for m in result.get("messages", [])]
     return answer, messages
-
-
-def used_tool(messages: list[dict], tool_name: str) -> bool:
-    for m in messages:
-        if m.get("role") == "tool" and (m.get("name") == tool_name or tool_name in m.get("content", "")):
-            return True
-    return False
 
 
 def get_tool_outputs(messages: list[dict], tool_name: str) -> str:
@@ -57,23 +81,45 @@ def main() -> None:
         try:
             app = build_app(conn)
 
-            # 1. Grounded RAG (architecture.md -> nomic-embed-text)
+            # 1. Grounded RAG (architecture.md -> nomic-embed-text + inline citation)
             q1 = "according to architecture.md, which model is used for embeddings?"
             ans1, msgs1 = run_case(app, q1, "eval-t1")
             out1 = get_tool_outputs(msgs1, "search_docs")
             tool1 = any(m.get("role") == "tool" for m in msgs1)
-            ok1 = tool1 and ("nomic-embed-text" in ans1.lower()) and ("architecture.md" in out1.lower())
+            cite1_ok, cites1 = verify_inline_citations(
+                ans1, out1, expected_source="architecture.md"
+            )
+            ok1 = tool1 and ("nomic-embed-text" in ans1.lower()) and cite1_ok
             results.append(ok1)
-            print_result("Grounded RAG (architecture.md)", ok1, f"tool={tool1} | ans={ans1[:90]}")
+            print_result(
+                "Grounded RAG (architecture.md)",
+                ok1,
+                f"tool={tool1} | cites={cites1} | ans={ans1[:90]}",
+            )
 
-            # 2. PDF Page Citation check
+            # 2. PDF Page Citation check (inline p.X#Y tag verified against tool output)
             q2 = "according to Agentic AI Learning-384-488.pdf, explain graph_planner.py"
             ans2, msgs2 = run_case(app, q2, "eval-t2")
             out2 = get_tool_outputs(msgs2, "search_docs")
             tool2 = any(m.get("role") == "tool" for m in msgs2)
-            ok2 = tool2 and ("p." in out2) and not looks_like_raw_tool_json(ans2)
+            cite2_ok, cites2 = verify_inline_citations(
+                ans2,
+                out2,
+                expected_source="Agentic AI Learning-384-488.pdf",
+            )
+            has_page_cite = any(" p." in c for c in cites2)
+            ok2 = (
+                tool2
+                and cite2_ok
+                and has_page_cite
+                and not looks_like_raw_tool_json(ans2)
+            )
             results.append(ok2)
-            print_result("PDF Page Citation", ok2, f"tool={tool2} | has_page_tag={'p.' in out2}")
+            print_result(
+                "PDF Page Citation",
+                ok2,
+                f"tool={tool2} | cites={cites2} | has_page_cite={has_page_cite}",
+            )
 
             # 3. Non-RAG Routing (should NOT call search_docs)
             q3 = "what is 12 + 8?"
@@ -81,7 +127,9 @@ def main() -> None:
             tool3 = any(m.get("role") == "tool" for m in msgs3)
             ok3 = (not tool3) and ("20" in ans3)
             results.append(ok3)
-            print_result("Non-RAG Routing (12+8)", ok3, f"tool={tool3} | ans={ans3[:60]}")
+            print_result(
+                "Non-RAG Routing (12+8)", ok3, f"tool={tool3} | ans={ans3[:60]}"
+            )
 
             # 4. Anti-Hallucination / Refusal
             q4 = "what is the wifi password in my notes?"
@@ -89,7 +137,13 @@ def main() -> None:
             lowered4 = ans4.lower()
             refused = any(
                 phrase in lowered4
-                for phrase in ("could not find", "couldn't find", "not found", "not mentioned", "no information")
+                for phrase in (
+                    "could not find",
+                    "couldn't find",
+                    "not found",
+                    "not mentioned",
+                    "no information",
+                )
             )
             ok4 = refused and not looks_like_raw_tool_json(ans4)
             results.append(ok4)
