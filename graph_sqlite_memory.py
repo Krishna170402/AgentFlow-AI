@@ -134,16 +134,30 @@ def _sanitize_source(source: str | None) -> str | None:
 
 
 def _search_docs_tool(query: str, source: str | None = None, n_results: int = 4) -> str:
-    from rag_store import query_docs  # lazy import to keep graph startup fast
+    import rag_store
 
     safe_source = _sanitize_source(source)
     print(
         f"Selected Tool: search_docs | Arguments: "
         f"{{'n_results': '{n_results}', 'source': '{safe_source}', 'query': '{query}'}}"
     )
-    output = query_docs(query=query, source=safe_source, n_results=n_results)
-    print(f"Tool Result: {output}")
-    return output
+
+    if hasattr(rag_store, "query_docs"):
+        output = rag_store.query_docs(query=query, source=safe_source, n_results=n_results)
+    elif hasattr(rag_store, "search_docs"):
+        output = rag_store.search_docs(query=query, source=safe_source, n_results=n_results)
+    elif hasattr(rag_store, "search"):
+        output = rag_store.search(query, source=safe_source, n_results=n_results)
+    else:
+        raise ImportError(
+            "No query_docs/search_docs/search function found in rag_store.py. "
+            f"Available: {[k for k in dir(rag_store) if not k.startswith('_')]}"
+        )
+
+    output_str = output if isinstance(output, str) else str(output)
+    print(f"Tool Result: {output_str}")
+    return output_str
+
 
 
 def _infer_rag_call(question: str) -> tuple[str, str | None]:
