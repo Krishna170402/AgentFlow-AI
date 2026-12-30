@@ -163,7 +163,7 @@ def main() -> None:
             q4 = "what is the wifi password in my notes?"
             ans4, msgs4 = run_case(app, q4, "eval-t4")
             lowered4 = ans4.lower()
-                       refused = any(
+            refused = any(
                 phrase in lowered4
                 for phrase in (
                     "could not find",
