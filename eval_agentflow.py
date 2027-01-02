@@ -95,9 +95,10 @@ def main() -> None:
     tmp_ctx = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
     with tmp_ctx as tmp_dir:
         db_path = Path(tmp_dir) / "eval_checkpoints.sqlite"
+        eval_log_path = Path(tmp_dir) / "eval_agent_runs.jsonl"
         conn = sqlite3.connect(str(db_path), check_same_thread=False)
         try:
-            app = build_app(conn)
+            app = build_app(conn, log_path=eval_log_path)
 
             # 1. Grounded RAG (architecture.md -> nomic-embed-text + inline citation)
             q1 = "according to architecture.md, which model is used for embeddings?"
@@ -223,6 +224,86 @@ def main() -> None:
                 "Exact-Symbol Hybrid Retrieval",
                 ok7,
                 f"top_cite={cites7} | hit={'graph_planner.py' in first_line7.lower()}",
+            )
+
+            # 8. Multi-Turn RAG Follow-Up (same thread_id -> rewrite + fresh search + cite)
+            q8_t1 = "according to Agentic AI Learning-384-488.pdf, explain graph_planner.py"
+            q8_t2 = "what state fields does it use?"
+            _, msgs8_t1 = run_case(app, q8_t1, "eval-t8")
+            ans8_t2, msgs8_t2 = run_case(app, q8_t2, "eval-t8")
+            turn2_msgs = msgs8_t2[len(msgs8_t1) :]
+            out8_t2 = get_tool_outputs(turn2_msgs, "search_docs")
+            tool8_t2 = any(m.get("role") == "tool" for m in turn2_msgs)
+            cite8_ok, cites8 = verify_inline_citations(
+                ans8_t2,
+                out8_t2,
+                expected_source="Agentic AI Learning-384-488.pdf",
+            )
+            has_fields8 = ("task" in ans8_t2.lower()) and ("plan" in ans8_t2.lower())
+            if not cite8_ok:
+                debug_citation_mismatch(
+                    "Multi-Turn RAG Follow-Up",
+                    ans8_t2,
+                    out8_t2,
+                    expected_source="Agentic AI Learning-384-488.pdf",
+                )
+            ok8 = tool8_t2 and cite8_ok and has_fields8
+            results.append(ok8)
+            print_result(
+                "Multi-Turn RAG Follow-Up",
+                ok8,
+                f"tool={tool8_t2} | fields={has_fields8} | cites={cites8}",
+            )
+
+            # 9. JSONL Telemetry Check (schema, latencies, and rewritten_query intact)
+            required_keys = {
+                "timestamp",
+                "thread_id",
+                "question",
+                "rewritten_query",
+                "tool_used",
+                "source_filter",
+                "retrieval_ms",
+                "total_ms",
+                "citation_count",
+                "status",
+                "error",
+            }
+            records = []
+            if eval_log_path.exists():
+                for line in eval_log_path.read_text(encoding="utf-8").splitlines():
+                    if line.strip():
+                        records.append(json.loads(line))
+
+            schema_ok = len(records) >= 6 and all(
+                required_keys.issubset(r.keys())
+                and isinstance(r["retrieval_ms"], (int, float))
+                and r["retrieval_ms"] >= 0
+                and isinstance(r["total_ms"], (int, float))
+                and r["total_ms"] >= 0
+                and r["status"] == "ok"
+                for r in records
+            )
+            t8_t2_rec = next(
+                (
+                    r
+                    for r in records
+                    if r.get("thread_id") == "eval-t8"
+                    and r.get("question") == q8_t2
+                ),
+                None,
+            )
+            rewrite_logged_ok = bool(
+                t8_t2_rec
+                and t8_t2_rec.get("tool_used") == "search_docs"
+                and "graph_planner.py" in str(t8_t2_rec.get("rewritten_query") or "").lower()
+            )
+            ok9 = schema_ok and rewrite_logged_ok
+            results.append(ok9)
+            print_result(
+                "JSONL Telemetry Check",
+                ok9,
+                f"records={len(records)} | schema={schema_ok} | rewrite={t8_t2_rec.get('rewritten_query') if t8_t2_rec else None}",
             )
         finally:
             conn.close()
