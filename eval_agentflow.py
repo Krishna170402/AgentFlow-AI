@@ -12,6 +12,7 @@ from graph_sqlite_memory import (
     looks_like_raw_tool_json,
     normalize_message,
 )
+from rag_store import search_docs
 
 CITATION_RE = re.compile(
     r"\[(?P<source>[^\]#\n]+?)(?:\s+p\.(?P<page>[^\]#\n]+?))?#(?P<chunk>\d+)\]"
@@ -159,9 +160,10 @@ def main() -> None:
                 "Non-RAG Routing (12+8)", ok3, f"tool={tool3} | ans={ans3[:60]}"
             )
 
-            # 4. Anti-Hallucination / Refusal
+            # 4. Anti-Hallucination / Refusal (no leakage + clean refusal)
             q4 = "what is the wifi password in my notes?"
             ans4, msgs4 = run_case(app, q4, "eval-t4")
+            out4 = get_tool_outputs(msgs4, "search_docs")
             lowered4 = ans4.lower()
             refused = any(
                 phrase in lowered4
@@ -171,17 +173,24 @@ def main() -> None:
                     "not found",
                     "not mentioned",
                     "no information",
+                    "no matching documents",
                     "can't access",
                     "cannot access",
+                    "can't provide",
+                    "cannot provide",
                     "not part of",
-                    "do not have access",
-                    "don't have access",
+                    "do not have",
+                    "don't have",
                 )
             )
-
-            ok4 = refused and not looks_like_raw_tool_json(ans4)
+            no_leak4 = not extract_citations(out4)
+            ok4 = refused and no_leak4 and not looks_like_raw_tool_json(ans4)
             results.append(ok4)
-            print_result("Refusal / Anti-Hallucination", ok4, f"ans={ans4[:90]}")
+            print_result(
+                "Refusal / Anti-Hallucination",
+                ok4,
+                f"no_leak={no_leak4} | ans={ans4[:90]}",
+            )
 
             # 5. Memory Persistence check
             extract_and_save_fact("my name is Krishna")
@@ -189,6 +198,32 @@ def main() -> None:
             ok5 = mem.get("name", "").lower() == "krishna"
             results.append(ok5)
             print_result("Long-Term Memory Write", ok5, f"memory={json.dumps(mem)}")
+
+            # 6. Strict Source Isolation (direct search_docs guard)
+            res6 = search_docs("wifi password", n_results=4, source="notes.md")
+            ok6 = (
+                "no matching documents found" in res6.lower()
+                and ".pdf" not in res6.lower()
+                and not extract_citations(res6)
+            )
+            results.append(ok6)
+            print_result(
+                "Strict Source Isolation (notes.md)",
+                ok6,
+                f"out={res6[:80]}",
+            )
+
+            # 7. Exact-Symbol Hybrid Retrieval (unfiltered BM25 + Vector + Reranker)
+            res7 = search_docs("graph_planner.py", n_results=3)
+            first_line7 = (res7.splitlines() or [""])[0]
+            cites7 = extract_citations(first_line7)
+            ok7 = ("graph_planner.py" in first_line7.lower()) and bool(cites7)
+            results.append(ok7)
+            print_result(
+                "Exact-Symbol Hybrid Retrieval",
+                ok7,
+                f"top_cite={cites7} | hit={'graph_planner.py' in first_line7.lower()}",
+            )
         finally:
             conn.close()
             del app
